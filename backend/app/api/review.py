@@ -176,6 +176,9 @@ def _queue_filters(
     else:
         clauses.append("a.status in ('Open', 'Pending')")
 
+    clauses.append("g.is_active_version = true")
+    clauses.append("g.present_in_latest_extract = true")
+
     if risk_level:
         clauses.append("a.risk_level = :risk_level")
         params["risk_level"] = risk_level

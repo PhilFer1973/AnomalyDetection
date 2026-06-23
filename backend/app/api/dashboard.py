@@ -23,7 +23,10 @@ def get_dashboard_summary(db: Session = Depends(get_db)) -> dict[str, object]:
                 (select count(*) from manual_review_flag) as items_found_manually,
                 count(*) filter (where d.action_taken = 'Accepted as immaterial - logged') as accepted_as_immaterial_logged
             from anomaly_result a
+            left join gl_line g on g.id = a.gl_line_id
             left join review_decision d on d.anomaly_result_id = a.id
+            where g.is_active_version = true
+                and g.present_in_latest_extract = true
             """
         )
     ).mappings().first()
@@ -45,6 +48,8 @@ def get_dashboard_trends(db: Session = Depends(get_db)) -> dict[str, list[dict[s
             from anomaly_result a
             join gl_line g on g.id = a.gl_line_id
             where a.status = 'Open'
+                and g.is_active_version = true
+                and g.present_in_latest_extract = true
             group by g.nominal_period
             order by min(g.period_start_date)
             """,
@@ -71,6 +76,10 @@ def get_dashboard_trends(db: Session = Depends(get_db)) -> dict[str, list[dict[s
             select r.rule_name, count(*) as item_count
             from anomaly_result a
             left join anomaly_rule r on r.id = a.rule_id
+            join gl_line g on g.id = a.gl_line_id
+            where a.status = 'Open'
+                and g.is_active_version = true
+                and g.present_in_latest_extract = true
             group by r.rule_name
             order by item_count desc
             """,

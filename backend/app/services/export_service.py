@@ -36,6 +36,8 @@ class ExportService:
                 from anomaly_result a
                 join gl_line g on g.id = a.gl_line_id
                 where a.status = 'Open'
+                    and g.is_active_version = true
+                    and g.present_in_latest_extract = true
                 order by a.risk_score desc, a.created_at
                 """,
             ),
@@ -120,6 +122,9 @@ class ExportService:
                     (select count(*) from manual_review_flag) as items_found_manually,
                     (select count(*) from learning_signal where active = true) as active_learning_signals
                 from anomaly_result a
+                left join gl_line g on g.id = a.gl_line_id
+                where g.is_active_version = true
+                    and g.present_in_latest_extract = true
                 """
             )
         ).mappings().first()
