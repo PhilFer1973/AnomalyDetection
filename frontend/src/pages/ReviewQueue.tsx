@@ -1,5 +1,5 @@
-import { ChevronLeft, ChevronRight, ListChecks, RefreshCw, Save, Sparkles } from "lucide-react";
-import { type CSSProperties, useCallback, useEffect, useState } from "react";
+import { ChevronLeft, ChevronRight, RefreshCw, Save } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 
 import { apiClient, errorMessage } from "../api/client";
 import type { ReviewDetailItem, ReviewQueueItem, ReviewQueueResponse } from "../api/types";
@@ -9,25 +9,68 @@ import { formatCurrency } from "../utils/format";
 
 const pageSize = 10;
 
-const outcomes: ReviewOutcome[] = [
-  "Correct posting - no issue",
-  "Genuine error - correction needed",
-  "Unusual but acceptable",
-  "Policy or tax issue",
-  "Duplicate or reversal issue",
-  "Insufficient support or explanation",
-  "Needs further review"
+type DecisionOption = {
+  id: string;
+  label: string;
+  outcome: ReviewOutcome;
+  action: ReviewAction;
+};
+
+const decisionOptions: DecisionOption[] = [
+  {
+    id: "no_issue",
+    label: "No issue - leave as posted",
+    outcome: "Correct posting - no issue",
+    action: "No action required"
+  },
+  {
+    id: "correction_needed",
+    label: "Error - correction needed",
+    outcome: "Genuine error - correction needed",
+    action: "Correction to be made"
+  },
+  {
+    id: "tax_policy_issue",
+    label: "Tax or policy issue - correction needed",
+    outcome: "Policy or tax issue",
+    action: "Correction to be made"
+  },
+  {
+    id: "awaiting_support",
+    label: "Awaiting support or explanation",
+    outcome: "Insufficient support or explanation",
+    action: "Awaiting support"
+  },
+  {
+    id: "escalate",
+    label: "Escalate for finance review",
+    outcome: "Needs further review",
+    action: "Escalated"
+  },
+  {
+    id: "unusual_acceptable",
+    label: "Unusual but acceptable - log reason",
+    outcome: "Unusual but acceptable",
+    action: "No action required"
+  },
+  {
+    id: "corrected",
+    label: "Correction already made",
+    outcome: "Genuine error - correction needed",
+    action: "Corrected"
+  },
+  {
+    id: "rule_update",
+    label: "Rule added or amended",
+    outcome: "Correct posting - no issue",
+    action: "Rule added or amended"
+  }
 ];
 
-const actions: ReviewAction[] = [
-  "No action required",
-  "Correction to be made",
-  "Corrected",
-  "Accepted as immaterial - logged",
-  "Escalated",
-  "Awaiting support",
-  "Rule added or amended"
-];
+type FieldErrors = {
+  decision?: boolean;
+  reason?: boolean;
+};
 
 export default function ReviewQueue() {
   const [items, setItems] = useState<ReviewQueueItem[]>([]);
@@ -40,37 +83,42 @@ export default function ReviewQueue() {
   const [period, setPeriod] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [selectedItem, setSelectedItem] = useState<ReviewDetailItem | null>(null);
-  const [outcome, setOutcome] = useState<ReviewOutcome>("Genuine error - correction needed");
-  const [action, setAction] = useState<ReviewAction>("Correction to be made");
+  const [decisionId, setDecisionId] = useState("");
   const [reason, setReason] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [message, setMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isDetailLoading, setIsDetailLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  const loadQueue = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const response = await apiClient.get<ReviewQueueResponse>("/review-queue", {
-        params: {
-          limit: pageSize,
-          offset: (page - 1) * pageSize,
-          risk_level: riskLevel || undefined,
-          status: status || undefined,
-          category: category || undefined,
-          entity: entity || undefined,
-          period: period || undefined
+  const loadQueue = useCallback(
+    async (showStatus = true) => {
+      setIsLoading(true);
+      try {
+        const response = await apiClient.get<ReviewQueueResponse>("/review-queue", {
+          params: {
+            limit: pageSize,
+            offset: (page - 1) * pageSize,
+            risk_level: riskLevel || undefined,
+            status: status || undefined,
+            category: category || undefined,
+            entity: entity || undefined,
+            period: period || undefined
+          }
+        });
+        setItems(response.data.items);
+        setTotal(response.data.total);
+        if (showStatus) {
+          setMessage(response.data.total ? "" : "No review items match the current filters.");
         }
-      });
-      setItems(response.data.items);
-      setTotal(response.data.total);
-      setMessage(response.data.total ? "Review queue loaded." : "No review items match the current filters.");
-    } catch (error) {
-      setMessage(errorMessage(error));
-    } finally {
-      setIsLoading(false);
-    }
-  }, [category, entity, page, period, riskLevel, status]);
+      } catch (error) {
+        setMessage(errorMessage(error));
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [category, entity, page, period, riskLevel, status]
+  );
 
   useEffect(() => {
     void loadQueue();
@@ -82,35 +130,10 @@ export default function ReviewQueue() {
     try {
       const response = await apiClient.get<ReviewDetailItem>(`/review-queue/${anomalyId}`);
       setSelectedItem(response.data);
+      setDecisionId("");
       setReason("");
-      setOutcome("Genuine error - correction needed");
-      setAction("Correction to be made");
-      setMessage("Review item ready. Outcome, action and reason are required.");
-    } catch (error) {
-      setMessage(errorMessage(error));
-    } finally {
-      setIsDetailLoading(false);
-    }
-  }
-
-  async function selectNextItem() {
-    setIsDetailLoading(true);
-    try {
-      const response = await apiClient.get<ReviewQueueItem | { status: string }>("/review-queue/next", {
-        params: {
-          risk_level: riskLevel || undefined,
-          category: category || undefined,
-          entity: entity || undefined,
-          period: period || undefined
-        }
-      });
-      if ("anomaly_id" in response.data) {
-        await selectReviewItem(response.data.anomaly_id);
-        return;
-      }
-      setSelectedId("");
-      setSelectedItem(null);
-      setMessage("No open review item matches the current filters.");
+      setFieldErrors({});
+      setMessage("");
     } catch (error) {
       setMessage(errorMessage(error));
     } finally {
@@ -120,28 +143,44 @@ export default function ReviewQueue() {
 
   async function saveDecision() {
     if (!selectedItem) {
-      setMessage("Select a review item first.");
+      setMessage("Select an exception before submitting a decision.");
       return;
     }
-    if (!reason.trim()) {
-      setMessage("Reason is mandatory for every reviewed item.");
+
+    const nextErrors: FieldErrors = {
+      decision: !decisionId,
+      reason: !reason.trim()
+    };
+    setFieldErrors(nextErrors);
+
+    if (nextErrors.decision || nextErrors.reason) {
+      setMessage("Complete the highlighted fields before submitting.");
+      return;
+    }
+
+    const selectedDecision = decisionOptions.find((option) => option.id === decisionId);
+    if (!selectedDecision) {
+      setMessage("Select a valid decision before submitting.");
+      setFieldErrors({ decision: true });
       return;
     }
 
     setIsSaving(true);
     try {
       await apiClient.post(`/review-queue/${selectedItem.anomaly_id}/decision`, {
-        outcome,
-        action_taken: action,
+        outcome: selectedDecision.outcome,
+        action_taken: selectedDecision.action,
         review_reason: reason,
         should_affect_learning: true,
         learning_weight: 1
       });
       setReason("");
+      setDecisionId("");
       setSelectedId("");
       setSelectedItem(null);
-      setMessage("Decision saved. Queue refreshed and learning signal considered.");
-      await loadQueue();
+      setFieldErrors({});
+      await loadQueue(false);
+      setMessage("Decision saved. Queue refreshed and the review reason has been used as a learning signal.");
     } catch (error) {
       setMessage(errorMessage(error));
     } finally {
@@ -153,40 +192,30 @@ export default function ReviewQueue() {
     setPage(1);
     setSelectedId("");
     setSelectedItem(null);
+    setFieldErrors({});
   }
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const firstShown = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const lastShown = Math.min(page * pageSize, total);
+  const messageTone = message.includes("saved") ? "success" : message.includes("Complete") || message.includes("Select") ? "warning" : "info";
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="text-sm font-semibold uppercase tracking-wide text-slate-500">Review queue</p>
-          <h2 className="mt-1 text-2xl font-semibold">Single-screen exception workbench</h2>
-          <p className="mt-1 max-w-3xl text-sm text-slate-600">Open exceptions requiring finance outcome, action and reason.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button className="primary-button" type="button" onClick={selectNextItem} disabled={isDetailLoading || isLoading}>
-            <ListChecks size={18} aria-hidden="true" />
-            Select next item
-          </button>
-          <button className="secondary-button" type="button" onClick={loadQueue} disabled={isLoading}>
-            <RefreshCw size={18} aria-hidden="true" />
-            Refresh
-          </button>
-        </div>
+    <div className="flex h-[calc(100vh-3.25rem)] min-h-0 flex-col gap-3 overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-xl font-semibold text-ink">Exception review - select an exception, categorise and provide a reason</h2>
+        <button className="secondary-button" type="button" onClick={() => loadQueue()} disabled={isLoading}>
+          <RefreshCw size={18} aria-hidden="true" />
+          Refresh
+        </button>
       </div>
 
-      {message && <StatusMessage tone={message.includes("saved") ? "success" : "warning"}>{message}</StatusMessage>}
-
       <section className="panel">
-        <div className="panel-body grid gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <div className="panel-body grid gap-2 py-2 md:grid-cols-3 xl:grid-cols-6">
           <label className="space-y-1 text-sm font-medium text-slate-700">
             Risk
             <select
-              className="w-full rounded border px-3 py-2"
+              className="h-9 w-full rounded border px-3 text-sm"
               value={riskLevel}
               onChange={(event) => {
                 setRiskLevel(event.target.value);
@@ -202,7 +231,7 @@ export default function ReviewQueue() {
           <label className="space-y-1 text-sm font-medium text-slate-700">
             Status
             <select
-              className="w-full rounded border px-3 py-2"
+              className="h-9 w-full rounded border px-3 text-sm"
               value={status}
               onChange={(event) => {
                 setStatus(event.target.value);
@@ -217,7 +246,7 @@ export default function ReviewQueue() {
           <label className="space-y-1 text-sm font-medium text-slate-700">
             Entity
             <input
-              className="w-full rounded border px-3 py-2"
+              className="h-9 w-full rounded border px-3 text-sm"
               value={entity}
               onChange={(event) => {
                 setEntity(event.target.value.trim().toUpperCase());
@@ -229,7 +258,7 @@ export default function ReviewQueue() {
           <label className="space-y-1 text-sm font-medium text-slate-700">
             Period
             <input
-              className="w-full rounded border px-3 py-2"
+              className="h-9 w-full rounded border px-3 text-sm"
               value={period}
               onChange={(event) => {
                 setPeriod(event.target.value.trim());
@@ -241,7 +270,7 @@ export default function ReviewQueue() {
           <label className="space-y-1 text-sm font-medium text-slate-700 md:col-span-2">
             Category
             <input
-              className="w-full rounded border px-3 py-2"
+              className="h-9 w-full rounded border px-3 text-sm"
               value={category}
               onChange={(event) => {
                 setCategory(event.target.value);
@@ -253,34 +282,34 @@ export default function ReviewQueue() {
         </div>
       </section>
 
-      <section className="grid gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(24rem,0.75fr)]">
-        <div className="panel overflow-hidden">
-          <div className="panel-header flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-base font-semibold">Open review items</h3>
-              <p className="text-xs font-medium text-slate-500">Items awaiting finance review.</p>
-            </div>
+      {message && <StatusMessage tone={messageTone}>{message}</StatusMessage>}
+
+      <section className="grid min-h-0 flex-1 gap-3 xl:grid-cols-[minmax(0,1.58fr)_minmax(21rem,0.58fr)]">
+        <div className="panel flex min-h-0 flex-col overflow-hidden">
+          <div className="panel-header flex flex-wrap items-center justify-between gap-3 py-2">
+            <h3 className="text-base font-semibold">Open review items</h3>
             <p className="text-sm font-semibold text-slate-600">
               Showing {firstShown}-{lastShown} of {total.toLocaleString()}
             </p>
           </div>
-          <div className="overflow-x-auto">
+          <div className="min-h-0 flex-1 overflow-auto">
             <table className="min-w-full divide-y divide-slate-200 text-sm">
               <thead className="text-left text-slate-600">
                 <tr>
                   <th className="w-24 px-4 py-3">Risk</th>
-                  <th className="px-4 py-3">Category</th>
-                  <th className="px-4 py-3">Entity</th>
-                  <th className="px-4 py-3">Period</th>
+                  <th className="px-4 py-3">Issue</th>
+                  <th className="px-4 py-3">Journal</th>
                   <th className="px-4 py-3">GL account</th>
-                  <th className="px-4 py-3">Amount</th>
+                  <th className="px-4 py-3">Tax / invoice</th>
+                  <th className="px-4 py-3">Party</th>
+                  <th className="px-4 py-3 text-right">Amount</th>
                   <th className="px-4 py-3">Narrative</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {items.length === 0 ? (
                   <tr>
-                    <td className="px-4 py-4 text-slate-600" colSpan={7}>
+                    <td className="px-4 py-4 text-slate-600" colSpan={8}>
                       No open review items are loaded.
                     </td>
                   </tr>
@@ -304,13 +333,22 @@ export default function ReviewQueue() {
                           <RiskBadge level={item.risk_level} score={item.risk_score} />
                         </td>
                         <td className="px-4 py-3 font-medium text-slate-800">{item.anomaly_category}</td>
-                        <td className="px-4 py-3">{item.entity_code}</td>
-                        <td className="px-4 py-3">{item.nominal_period}</td>
+                        <td className="px-4 py-3">
+                          <p className="font-semibold text-slate-800">{item.journal_number}</p>
+                          <p className="text-xs text-slate-500">
+                            {item.journal_date} · {item.source_system} · {item.user_id}
+                          </p>
+                        </td>
                         <td className="px-4 py-3">
                           <p className="font-semibold text-slate-800">{item.gl_account_code}</p>
                           <p className="max-w-40 truncate text-xs text-slate-500">{item.gl_account_name}</p>
                         </td>
-                        <td className="px-4 py-3 font-semibold text-slate-800">{formatCurrency(Number(item.signed_amount))}</td>
+                        <td className="px-4 py-3">
+                          <p className="font-semibold text-slate-800">{item.tax_code ?? "-"}</p>
+                          <p className="text-xs text-slate-500">{item.invoice_number ?? "No invoice"}</p>
+                        </td>
+                        <td className="px-4 py-3">{partyName(item)}</td>
+                        <td className="whitespace-nowrap px-4 py-3 text-right font-semibold text-slate-800">{money(item.signed_amount)}</td>
                         <td className="max-w-sm px-4 py-3 text-slate-600">{item.narrative}</td>
                       </tr>
                     );
@@ -319,7 +357,7 @@ export default function ReviewQueue() {
               </tbody>
             </table>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 px-4 py-2">
             <p className="text-sm font-medium text-slate-600">
               Page {page.toLocaleString()} of {totalPages.toLocaleString()}
             </p>
@@ -354,74 +392,57 @@ export default function ReviewQueue() {
           </div>
         </div>
 
-        <aside className="panel xl:sticky xl:top-4 xl:self-start">
-          <div className="panel-header flex items-center justify-between gap-3">
-            <div>
-              <h3 className="text-base font-semibold">Decision panel</h3>
-              <p className="text-xs font-medium text-slate-500">Finance judgement remains with the reviewer.</p>
-            </div>
-            <span className="metric-icon" style={{ "--metric-icon-color": "#5b6cff", "--metric-glow": "linear-gradient(135deg, rgba(59,108,255,0.16), rgba(123,92,255,0.18))", "--metric-shadow": "rgba(91,108,255,0.2)" } as CSSProperties}>
-              <Sparkles size={18} aria-hidden="true" />
-            </span>
+        <aside className="panel flex min-h-0 flex-col overflow-hidden">
+          <div className="panel-header py-2">
+            <h3 className="text-base font-semibold">Issue and decision</h3>
           </div>
 
           {selectedItem ? (
-            <div className="panel-body space-y-4">
+            <div className="panel-body min-h-0 flex-1 space-y-2 overflow-hidden">
               <div className="flex flex-wrap items-center gap-2">
                 <RiskBadge level={selectedItem.risk_level} score={selectedItem.risk_score} />
                 <span className="rounded-full border border-blue-100 bg-blue-50/90 px-3 py-1 text-xs font-semibold text-blue-700">{selectedItem.anomaly_category}</span>
-                <span className="rounded-full border border-violet-100 bg-violet-50/90 px-3 py-1 text-xs font-semibold text-violet-700">{selectedItem.status}</span>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Detail label="Entity" value={String(selectedItem.entity_code)} />
-                <Detail label="Period" value={String(selectedItem.nominal_period)} />
-                <Detail label="GL account" value={`${selectedItem.gl_account_code} - ${selectedItem.gl_account_name}`} />
-                <Detail label="Amount" value={formatCurrency(Number(selectedItem.signed_amount))} />
-                <Detail label="Supplier" value={String(selectedItem.supplier_name ?? "-")} />
-                <Detail label="Customer" value={String(selectedItem.customer_name ?? "-")} />
-              </div>
-
-              <div className="rounded-2xl border border-slate-200/80 bg-white/72 p-3">
+              <div className="rounded-xl border border-slate-200/80 bg-white/72 p-2.5">
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Why flagged</p>
-                <p className="mt-1 text-sm leading-6 text-slate-800">{selectedItem.reason}</p>
-                {selectedItem.suggested_action && (
-                  <p className="mt-2 text-sm leading-6 text-slate-600">
-                    <span className="font-semibold text-slate-800">Suggested action: </span>
-                    {selectedItem.suggested_action}
-                  </p>
-                )}
+                <p className="mt-1 text-sm leading-5 text-slate-800">{selectedItem.reason}</p>
               </div>
 
-              <div>
-                <p className="mb-2 text-sm font-semibold text-slate-700">Outcome</p>
-                <div className="flex flex-wrap gap-2">
-                  {outcomes.map((option) => (
-                    <DecisionPill key={option} active={option === outcome} onClick={() => setOutcome(option)}>
-                      {option}
-                    </DecisionPill>
+              <div className="flex flex-wrap gap-2">
+                <ReviewChip label="tax code" value={textValue(selectedItem.tax_code)} />
+                <ReviewChip label="gl account code" value={selectedItem.gl_account_code} />
+              </div>
+
+              <label className="block space-y-1 text-sm font-semibold text-slate-700">
+                Decision
+                <select
+                  className={`w-full rounded-2xl border px-3 py-2 text-sm ${fieldErrors.decision ? "border-red-400 bg-red-50/80" : ""}`}
+                  value={decisionId}
+                  onChange={(event) => {
+                    setDecisionId(event.target.value);
+                    setFieldErrors((current) => ({ ...current, decision: false }));
+                  }}
+                >
+                  <option value="">Select decision</option>
+                  {decisionOptions.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
                   ))}
-                </div>
-              </div>
+                </select>
+              </label>
 
-              <div>
-                <p className="mb-2 text-sm font-semibold text-slate-700">Action</p>
-                <div className="flex flex-wrap gap-2">
-                  {actions.map((option) => (
-                    <DecisionPill key={option} active={option === action} onClick={() => setAction(option)}>
-                      {option}
-                    </DecisionPill>
-                  ))}
-                </div>
-              </div>
-
-              <label className="block space-y-2 text-sm font-semibold text-slate-700">
+              <label className="block space-y-1 text-sm font-semibold text-slate-700">
                 Reason
                 <textarea
-                  className="min-h-28 w-full rounded-2xl border px-3 py-2 text-sm leading-6"
+                  className={`min-h-20 w-full rounded-2xl border px-3 py-2 text-sm leading-5 ${fieldErrors.reason ? "border-red-400 bg-red-50/80" : ""}`}
                   value={reason}
-                  onChange={(event) => setReason(event.target.value)}
-                  placeholder="Record the finance reason for this outcome and action."
+                  onChange={(event) => {
+                    setReason(event.target.value);
+                    setFieldErrors((current) => ({ ...current, reason: false }));
+                  }}
+                  placeholder="Record why you chose this decision. This reason is kept in the audit trail and used by the learning loop to improve future prioritisation."
                 />
               </label>
 
@@ -432,8 +453,8 @@ export default function ReviewQueue() {
             </div>
           ) : (
             <div className="panel-body">
-              <div className="rounded-2xl border border-dashed border-blue-200 bg-white/62 p-5 text-sm leading-6 text-slate-600">
-                {isDetailLoading ? "Loading review detail..." : "No exception selected."}
+              <div className="rounded-2xl border border-dashed border-blue-200 bg-white/62 p-4 text-sm leading-6 text-slate-600">
+                {isDetailLoading ? "Loading review detail..." : "Select an exception from the list."}
               </div>
             </div>
           )}
@@ -443,12 +464,11 @@ export default function ReviewQueue() {
   );
 }
 
-function Detail({ label, value }: { label: string; value: string }) {
+function ReviewChip({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-2xl border border-slate-200/80 bg-white/66 p-3">
-      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
-      <p className="mt-1 text-sm font-semibold text-ink">{value}</p>
-    </div>
+    <span className="rounded-full border border-slate-200 bg-white/78 px-3 py-1 text-xs font-semibold text-slate-700">
+      {label}: <span className="text-ink">{value}</span>
+    </span>
   );
 }
 
@@ -462,18 +482,17 @@ function RiskBadge({ level, score }: { level: ReviewQueueItem["risk_level"]; sco
   return <span className={`inline-flex min-w-16 items-center justify-center whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-semibold ${classes}`}>{level} {score}</span>;
 }
 
-function DecisionPill({ active, children, onClick }: { active: boolean; children: string; onClick: () => void }) {
-  return (
-    <button
-      className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
-        active
-          ? "border-transparent bg-gradient-to-r from-[#3b6cff] to-[#7b5cff] text-white shadow-[0_10px_22px_rgba(91,108,255,0.24)]"
-          : "border-slate-200 bg-white/78 text-slate-600 hover:border-blue-200 hover:text-blue-700"
-      }`}
-      type="button"
-      onClick={onClick}
-    >
-      {children}
-    </button>
-  );
+function partyName(item: ReviewQueueItem) {
+  return item.supplier_name ?? item.customer_name ?? "-";
+}
+
+function money(value: unknown) {
+  return formatCurrency(Number(value ?? 0));
+}
+
+function textValue(value: unknown) {
+  if (value === null || value === undefined || value === "") {
+    return "-";
+  }
+  return String(value);
 }

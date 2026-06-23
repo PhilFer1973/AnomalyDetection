@@ -5,17 +5,15 @@ import {
   Building2,
   CalendarDays,
   CircleUserRound,
-  FileCheck2,
   FileDown,
   FileSearch,
-  GitCompareArrows,
   ListChecks,
   ShieldCheck,
   SlidersHorizontal,
   Settings2,
   Upload
 } from "lucide-react";
-import { NavLink, Route, Routes } from "react-router-dom";
+import { NavLink, Route, Routes, useLocation } from "react-router-dom";
 
 import AnalyticalReview from "./pages/AnalyticalReview";
 import Dashboard from "./pages/Dashboard";
@@ -30,8 +28,6 @@ import ValidationReport from "./pages/ValidationReport";
 const navigation = [
   { to: "/", label: "Dashboard", icon: BarChart3 },
   { to: "/upload", label: "Upload GL", icon: Upload },
-  { to: "/validation", label: "Validation", icon: FileCheck2 },
-  { to: "/comparison", label: "Comparison", icon: GitCompareArrows },
   { to: "/review", label: "Review queue", icon: ListChecks },
   { to: "/analytical-review", label: "Analytical review", icon: FileSearch },
   { to: "/rules", label: "Rules", icon: Settings2 },
@@ -39,6 +35,15 @@ const navigation = [
 ];
 
 export default function App() {
+  const location = useLocation();
+  const hideTopToolbar =
+    location.pathname === "/" ||
+    location.pathname.startsWith("/upload") ||
+    location.pathname.startsWith("/review") ||
+    location.pathname.startsWith("/analytical-review") ||
+    location.pathname.startsWith("/rules") ||
+    location.pathname.startsWith("/exports");
+
   return (
     <div className="app-shell text-ink">
       <aside className="sidebar-shell fixed inset-y-0 left-0 z-20 hidden w-72 border-r border-white/70 lg:block">
@@ -93,35 +98,37 @@ export default function App() {
           </div>
         </header>
         <main className="mx-auto max-w-7xl space-y-6 px-5 py-6">
-          <section className="top-toolbar px-4 py-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="toolbar-control">
-                <Building2 size={16} aria-hidden="true" />
-                Group
-              </span>
-              <span className="toolbar-control">
-                <CalendarDays size={16} aria-hidden="true" />
-                06/2026
-              </span>
-              <button className="toolbar-control" type="button">
-                <SlidersHorizontal size={16} aria-hidden="true" />
-                Filters
-              </button>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="toolbar-control">
-                <Activity size={16} aria-hidden="true" />
-                Last updated local
-              </span>
-              <button className="toolbar-control" type="button" aria-label="Notifications">
-                <Bell size={16} aria-hidden="true" />
-              </button>
-              <span className="toolbar-control">
-                <CircleUserRound size={16} aria-hidden="true" />
-                Finance reviewer
-              </span>
-            </div>
-          </section>
+          {!hideTopToolbar && (
+            <section className="top-toolbar px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="toolbar-control">
+                  <Building2 size={16} aria-hidden="true" />
+                  Group
+                </span>
+                <span className="toolbar-control">
+                  <CalendarDays size={16} aria-hidden="true" />
+                  06/2026
+                </span>
+                <button className="toolbar-control" type="button">
+                  <SlidersHorizontal size={16} aria-hidden="true" />
+                  Filters
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="toolbar-control">
+                  <Activity size={16} aria-hidden="true" />
+                  Last updated local
+                </span>
+                <button className="toolbar-control" type="button" aria-label="Notifications">
+                  <Bell size={16} aria-hidden="true" />
+                </button>
+                <span className="toolbar-control">
+                  <CircleUserRound size={16} aria-hidden="true" />
+                  Finance reviewer
+                </span>
+              </div>
+            </section>
+          )}
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/upload" element={<UploadGL />} />

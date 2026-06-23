@@ -69,6 +69,28 @@ class AnalyticalReviewService:
         ).mappings()
         return [dict(row) for row in rows]
 
+    def accounts(self, db: Session, entity_code: str | None = None) -> list[dict[str, Any]]:
+        clauses = ["is_active_version = true"]
+        params: dict[str, object] = {}
+        if entity_code:
+            clauses.append("entity_code = :entity_code")
+            params["entity_code"] = entity_code
+
+        rows = db.execute(
+            text(
+                f"""
+                select distinct
+                    gl_account_code,
+                    gl_account_name
+                from gl_line
+                where {" and ".join(clauses)}
+                order by gl_account_code
+                """
+            ),
+            params,
+        ).mappings()
+        return [dict(row) for row in rows]
+
     def create_manual_flag(self, db: Session, payload: dict[str, Any]) -> dict[str, object]:
         gl_line = db.execute(
             text(

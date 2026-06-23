@@ -34,11 +34,26 @@ export type ReviewQueueItem = {
   status: string;
   entity_code: string;
   nominal_period: string;
+  journal_number: string;
+  journal_line_number: string | number;
+  journal_date: string;
+  source_system: string;
+  posting_type: string | null;
+  user_id: string;
   gl_account_code: string;
   gl_account_name: string;
+  cost_centre: string | null;
+  project_code: string | null;
   supplier_name: string | null;
   customer_name: string | null;
+  invoice_number: string | null;
+  tax_code: string | null;
+  debit_amount: number;
+  credit_amount: number;
   signed_amount: number;
+  vat_amount: number;
+  gross_amount: number;
+  attachment_indicator: string | null;
   narrative: string;
 };
 
@@ -49,7 +64,9 @@ export type ReviewQueueResponse = {
   offset: number;
 };
 
-export type ReviewDetailItem = ReviewQueueItem & Record<string, unknown>;
+export type ReviewDetailItem = ReviewQueueItem & {
+  evidence_json?: Record<string, unknown>;
+} & Record<string, unknown>;
 
 export type DashboardSummary = {
   open_exceptions: number;
@@ -106,6 +123,11 @@ export type AnalyticalPosting = {
   has_open_engine_flag: boolean;
 };
 
+export type AnalyticalAccount = {
+  gl_account_code: string;
+  gl_account_name: string;
+};
+
 export type AnomalyRule = {
   id: string;
   rule_name: string;
@@ -116,4 +138,20 @@ export type AnomalyRule = {
   base_score: number;
   active: boolean;
   parameters_json: Record<string, unknown>;
+};
+
+export type AiRuleRecommendation = {
+  id: string;
+  type: "Add" | "Amend" | "Delete";
+  rule: string;
+  reason: string;
+  rule_id?: string;
+  payload?: Record<string, unknown>;
+};
+
+export type AiRuleReviewResponse = {
+  status: "insufficient_evidence" | "recommendations_ready" | "no_recommendations";
+  message: string;
+  evidence: Record<string, number>;
+  recommendations: AiRuleRecommendation[];
 };

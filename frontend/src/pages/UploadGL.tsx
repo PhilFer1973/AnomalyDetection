@@ -1,221 +1,236 @@
-import { FileUp, GitCompareArrows, PlayCircle, UploadCloud } from "lucide-react";
+import { Download, FileUp, UploadCloud } from "lucide-react";
 import { useState } from "react";
 
 import { apiClient, errorMessage } from "../api/client";
-import type { ComparisonSummary, UploadValidationResponse } from "../api/types";
+import type { ComparisonSummary, UploadValidationResponse, ValidationErrorRow } from "../api/types";
 import StatusMessage from "../components/StatusMessage";
 
-const requiredColumns = [
-  "entity_code",
-  "entity_name",
-  "nominal_period",
-  "journal_number",
-  "journal_line_number",
-  "journal_date",
-  "posting_datetime",
-  "source_system",
-  "posting_type",
-  "user_id",
-  "gl_account_code",
-  "gl_account_name",
-  "account_type",
-  "debit_amount",
-  "credit_amount",
-  "narrative"
+type StepKey = "validating" | "staging" | "ingesting" | "success";
+type StepStatus = "waiting" | "running" | "done" | "error";
+
+const initialSteps: Record<StepKey, StepStatus> = {
+  validating: "waiting",
+  staging: "waiting",
+  ingesting: "waiting",
+  success: "waiting"
+};
+
+const stepLabels: Array<{ key: StepKey; label: string }> = [
+  { key: "validating", label: "Validating" },
+  { key: "staging", label: "Staging" },
+  { key: "ingesting", label: "Ingesting" },
+  { key: "success", label: "Success" }
 ];
 
 export default function UploadGL() {
   const [file, setFile] = useState<File | null>(null);
   const [validation, setValidation] = useState<UploadValidationResponse | null>(null);
   const [comparison, setComparison] = useState<ComparisonSummary | null>(null);
-  const [message, setMessage] = useState("Choose the rolling 36-month GL extract and validate it before staging.");
+  const [steps, setSteps] = useState(initialSteps);
+  const [message, setMessage] = useState("");
+  const [failureErrors, setFailureErrors] = useState<ValidationErrorRow[]>([]);
   const [isBusy, setIsBusy] = useState(false);
 
-  async function handleValidate() {
+  async function handleUpload() {
     if (!file) {
-      setMessage("Choose an Excel or CSV GL extract before validating.");
+      setMessage("Choose an Excel or CSV GL extract before uploading.");
       return;
     }
 
     setIsBusy(true);
+    setValidation(null);
     setComparison(null);
+    setFailureErrors([]);
+    setMessage("");
+    setSteps({ ...initialSteps, validating: "running" });
+
     try {
       const formData = new FormData();
       formData.append("file", file);
-      const response = await apiClient.post<UploadValidationResponse>("/uploads/validate", formData);
-      setValidation(response.data);
-      setMessage(response.data.message);
+      const validationResponse = await apiClient.post<UploadValidationResponse>("/uploads/validate", formData);
+      setValidation(validationResponse.data);
+
+      if (validationResponse.data.status === "validation_failed" || !validationResponse.data.upload_id) {
+        setFailureErrors(validationResponse.data.errors);
+        setSteps({ ...initialSteps, validating: "error" });
+        setMessage(validationResponse.data.message || "Validation failed. Correct the file and upload it again.");
+        return;
+      }
+
+      setSteps({ ...initialSteps, validating: "done", staging: "running" });
+      await apiClient.post(`/uploads/${validationResponse.data.upload_id}/stage`);
+      const comparisonResponse = await apiClient.post<ComparisonSummary>(`/uploads/${validationResponse.data.upload_id}/compare`);
+      setComparison(comparisonResponse.data);
+
+      setSteps({ ...initialSteps, validating: "done", staging: "done", ingesting: "running" });
+      await apiClient.post(`/uploads/${validationResponse.data.upload_id}/ingest`);
+
+      setSteps({ validating: "done", staging: "done", ingesting: "done", success: "done" });
+      setMessage("Upload complete. New and amended rows have been ingested.");
     } catch (error) {
+      setSteps((current) => markRunningStepAsError(current));
       setMessage(errorMessage(error));
     } finally {
       setIsBusy(false);
     }
   }
 
-  async function handleStageAndCompare() {
-    if (!validation?.upload_id) {
-      setMessage("Validation has not created an upload batch yet. Supabase is required before staging.");
-      return;
-    }
-
-    setIsBusy(true);
+  async function exportTemplate() {
     try {
-      await apiClient.post(`/uploads/${validation.upload_id}/stage`);
-      const response = await apiClient.post<ComparisonSummary>(`/uploads/${validation.upload_id}/compare`);
-      setComparison(response.data);
-      setMessage("Comparison complete. Review the delta before approving ingestion.");
+      const response = await apiClient.get<Blob>("/uploads/template", { responseType: "blob" });
+      const url = URL.createObjectURL(response.data);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "Upload_Template.xlsx";
+      link.click();
+      URL.revokeObjectURL(url);
     } catch (error) {
       setMessage(errorMessage(error));
-    } finally {
-      setIsBusy(false);
     }
   }
 
-  async function handleApproveIngestion() {
-    if (!validation?.upload_id) {
-      return;
-    }
-
-    setIsBusy(true);
-    try {
-      await apiClient.post(`/uploads/${validation.upload_id}/ingest`);
-      setMessage("Ingestion approved. Only new and amended rows have been added.");
-    } catch (error) {
-      setMessage(errorMessage(error));
-    } finally {
-      setIsBusy(false);
-    }
-  }
+  const hasFailure = Object.values(steps).includes("error");
+  const hasSuccess = steps.success === "done";
 
   return (
-    <div className="space-y-6">
-      <div>
-        <p className="text-sm font-semibold uppercase tracking-wide text-slate-500">Upload GL</p>
-        <h2 className="mt-1 text-2xl font-semibold">Validate a rolling 36-month extract</h2>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold text-ink">Upload GL extract</h2>
+          <p className="mt-1 text-sm text-slate-600">Rolling 36 month history is recommended</p>
+        </div>
+        <button className="secondary-button" type="button" onClick={exportTemplate} disabled={isBusy}>
+          <Download size={18} aria-hidden="true" />
+          Export template
+        </button>
       </div>
 
       <section className="panel">
-        <div className="panel-header">
-          <h3 className="text-base font-semibold">File validation</h3>
-        </div>
-        <div className="panel-body space-y-4">
-          <label className="block space-y-1 text-sm font-medium text-slate-700">
+        <div className="panel-body grid gap-3 lg:grid-cols-[1fr_auto]">
+          <label className="block space-y-1 text-sm font-semibold text-slate-700">
             GL extract file
             <input
-              className="block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm"
+              className="block h-11 w-full rounded border bg-white px-3 py-2 text-sm"
               type="file"
               accept=".xlsx,.xlsm,.csv"
-              onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+              onChange={(event) => {
+                setFile(event.target.files?.[0] ?? null);
+                setMessage("");
+                setFailureErrors([]);
+                setSteps(initialSteps);
+              }}
             />
           </label>
-          <div className="flex flex-wrap gap-2">
-            <button className="primary-button" type="button" onClick={handleValidate} disabled={isBusy}>
-              <FileUp size={18} aria-hidden="true" />
-              Validate upload
-            </button>
-            <button className="secondary-button" type="button" onClick={handleStageAndCompare} disabled={isBusy}>
-              <GitCompareArrows size={18} aria-hidden="true" />
-              Stage and compare
-            </button>
-            <button className="secondary-button" type="button" onClick={handleApproveIngestion} disabled={isBusy}>
-              <UploadCloud size={18} aria-hidden="true" />
-              Approve ingestion
-            </button>
-          </div>
-          <StatusMessage tone={validation?.status === "validation_failed" ? "error" : "info"}>{message}</StatusMessage>
+          <button className="primary-button h-11 self-end justify-center" type="button" onClick={handleUpload} disabled={isBusy}>
+            {isBusy ? <UploadCloud size={18} aria-hidden="true" /> : <FileUp size={18} aria-hidden="true" />}
+            Upload extract
+          </button>
         </div>
       </section>
-
-      {validation && (
-        <section className="panel overflow-hidden">
-          <div className="panel-header flex items-center justify-between gap-3">
-            <h3 className="text-base font-semibold">Validation result</h3>
-            <span className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold uppercase text-slate-600">
-              {validation.status.replace("_", " ")}
-            </span>
-          </div>
-          <div className="panel-body grid gap-4 md:grid-cols-4">
-            <div>
-              <p className="text-sm text-slate-500">Rows</p>
-              <p className="text-xl font-semibold">{validation.row_count.toLocaleString()}</p>
-            </div>
-            <div>
-              <p className="text-sm text-slate-500">Errors</p>
-              <p className="text-xl font-semibold">{validation.error_count.toLocaleString()}</p>
-            </div>
-            <div>
-              <p className="text-sm text-slate-500">Upload batch</p>
-              <p className="break-all text-sm font-semibold">{validation.upload_id ?? "Not staged"}</p>
-            </div>
-            <div>
-              <p className="text-sm text-slate-500">File</p>
-              <p className="break-all text-sm font-semibold">{validation.file_name}</p>
-            </div>
-          </div>
-          {validation.errors.length > 0 && (
-            <div className="overflow-x-auto border-t border-slate-200">
-              <table className="min-w-full divide-y divide-slate-200 text-sm">
-                <thead className="bg-slate-50 text-left text-slate-600">
-                  <tr>
-                    <th className="px-4 py-3">Row</th>
-                    <th className="px-4 py-3">Column</th>
-                    <th className="px-4 py-3">Issue</th>
-                    <th className="px-4 py-3">Suggested fix</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {validation.errors.slice(0, 20).map((error) => (
-                    <tr key={`${error.row_number}-${error.column_name}-${error.error_code}`}>
-                      <td className="px-4 py-3">{error.row_number ?? "-"}</td>
-                      <td className="px-4 py-3">{error.column_name ?? "-"}</td>
-                      <td className="px-4 py-3">{error.error_message}</td>
-                      <td className="px-4 py-3">{error.suggested_fix}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      )}
-
-      {comparison && (
-        <section className="panel">
-          <div className="panel-header">
-            <h3 className="text-base font-semibold">Comparison summary</h3>
-          </div>
-          <div className="panel-body grid gap-4 md:grid-cols-4">
-            <Summary label="New lines" value={comparison.new_lines} />
-            <Summary label="Amended lines" value={comparison.amended_lines} />
-            <Summary label="Unchanged lines" value={comparison.unchanged_lines} />
-            <Summary label="Missing from latest extract" value={comparison.missing_from_latest_extract} />
-          </div>
-        </section>
-      )}
 
       <section className="panel">
-        <div className="panel-header">
-          <h3 className="text-base font-semibold">Required columns</h3>
-        </div>
-        <div className="panel-body">
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            {requiredColumns.map((column) => (
-              <span key={column} className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-sm text-slate-700">
-                {column}
-              </span>
+        <div className="panel-body space-y-3">
+          <div className="grid gap-2 md:grid-cols-4">
+            {stepLabels.map((step) => (
+              <div key={step.key} className={`rounded-2xl border px-3 py-3 ${stepClass(steps[step.key])}`}>
+                <p className="text-xs font-semibold uppercase tracking-wide">{step.label}</p>
+                <p className="mt-1 text-sm font-semibold">{stepText(steps[step.key])}</p>
+              </div>
             ))}
           </div>
+
+          {message && <StatusMessage tone={hasFailure ? "error" : hasSuccess ? "success" : "info"}>{message}</StatusMessage>}
+
+          {comparison && !hasFailure && (
+            <div className="grid gap-2 md:grid-cols-4">
+              <Summary label="New" value={comparison.new_lines} />
+              <Summary label="Amended" value={comparison.amended_lines} />
+              <Summary label="Unchanged" value={comparison.unchanged_lines} />
+              <Summary label="Missing" value={comparison.missing_from_latest_extract} />
+            </div>
+          )}
         </div>
       </section>
+
+      {failureErrors.length > 0 && (
+        <section className="panel overflow-hidden">
+          <div className="panel-header py-2">
+            <h3 className="text-base font-semibold">Validation failure detail</h3>
+          </div>
+          <div className="max-h-72 overflow-y-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="text-left text-slate-600">
+                <tr>
+                  <th className="px-4 py-3">Row</th>
+                  <th className="px-4 py-3">Column</th>
+                  <th className="px-4 py-3">Issue</th>
+                  <th className="px-4 py-3">Suggested fix</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {failureErrors.slice(0, 50).map((error) => (
+                  <tr key={`${error.row_number}-${error.column_name}-${error.error_code}`}>
+                    <td className="px-4 py-3">{error.row_number ?? "-"}</td>
+                    <td className="px-4 py-3">{error.column_name ?? "-"}</td>
+                    <td className="px-4 py-3">{error.error_message}</td>
+                    <td className="px-4 py-3">{error.suggested_fix}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {validation && !hasFailure && (
+        <p className="text-xs font-medium text-slate-500">
+          File: {validation.file_name} · Rows: {validation.row_count.toLocaleString()} · Upload batch: {validation.upload_id}
+        </p>
+      )}
     </div>
   );
 }
 
+function markRunningStepAsError(current: Record<StepKey, StepStatus>) {
+  const next = { ...current };
+  const runningStep = stepLabels.find((step) => current[step.key] === "running");
+  if (runningStep) {
+    next[runningStep.key] = "error";
+  }
+  return next;
+}
+
+function stepClass(status: StepStatus) {
+  if (status === "done") {
+    return "border-emerald-200 bg-emerald-50 text-emerald-800";
+  }
+  if (status === "running") {
+    return "border-blue-200 bg-blue-50 text-blue-800 shadow-[0_10px_22px_rgba(59,108,255,0.12)]";
+  }
+  if (status === "error") {
+    return "border-red-200 bg-red-50 text-red-800";
+  }
+  return "border-slate-200 bg-white/70 text-slate-500";
+}
+
+function stepText(status: StepStatus) {
+  if (status === "done") {
+    return "Complete";
+  }
+  if (status === "running") {
+    return "In progress";
+  }
+  if (status === "error") {
+    return "Failure";
+  }
+  return "Waiting";
+}
+
 function Summary({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded border border-slate-200 bg-slate-50 px-4 py-3">
-      <p className="text-sm text-slate-500">{label}</p>
-      <p className="mt-1 text-xl font-semibold">{value.toLocaleString()}</p>
+    <div className="rounded-2xl border border-slate-200/80 bg-white/70 px-4 py-3">
+      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+      <p className="mt-1 text-xl font-semibold text-ink">{value.toLocaleString()}</p>
     </div>
   );
 }
