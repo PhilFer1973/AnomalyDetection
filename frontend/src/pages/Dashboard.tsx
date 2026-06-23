@@ -82,7 +82,12 @@ export default function Dashboard() {
   return (
     <div className="space-y-3 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-xl font-semibold text-ink">Finance control dashboard</h2>
+        <div>
+          <h2 className="text-xl font-semibold text-ink">Finance control dashboard</h2>
+          {summary?.latest_nominal_period && (
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">Current review period: {summary.latest_nominal_period}</p>
+          )}
+        </div>
         <button className="secondary-button" type="button" onClick={loadDashboard} disabled={isBusy}>
           <RefreshCw size={18} aria-hidden="true" />
           Refresh

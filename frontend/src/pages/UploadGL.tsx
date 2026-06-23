@@ -1,5 +1,5 @@
 import { Download, FileUp, UploadCloud } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { apiClient, errorMessage } from "../api/client";
 import type { ComparisonSummary, UploadValidationResponse, ValidationErrorRow } from "../api/types";
@@ -7,6 +7,11 @@ import StatusMessage from "../components/StatusMessage";
 
 type StepKey = "validating" | "staging" | "ingesting" | "success";
 type StepStatus = "waiting" | "running" | "done" | "error";
+type ActiveActivity = {
+  step: StepKey;
+  text: string;
+  startedAt: number;
+};
 
 const initialSteps: Record<StepKey, StepStatus> = {
   validating: "waiting",
@@ -30,6 +35,21 @@ export default function UploadGL() {
   const [message, setMessage] = useState("");
   const [failureErrors, setFailureErrors] = useState<ValidationErrorRow[]>([]);
   const [isBusy, setIsBusy] = useState(false);
+  const [activeActivity, setActiveActivity] = useState<ActiveActivity | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  useEffect(() => {
+    if (!activeActivity) {
+      setElapsedSeconds(0);
+      return;
+    }
+
+    setElapsedSeconds(Math.floor((Date.now() - activeActivity.startedAt) / 1000));
+    const interval = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - activeActivity.startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [activeActivity]);
 
   async function handleUpload() {
     if (!file) {
@@ -43,6 +63,11 @@ export default function UploadGL() {
     setFailureErrors([]);
     setMessage("");
     setSteps({ ...initialSteps, validating: "running" });
+    setActiveActivity({
+      step: "validating",
+      text: "Reading the workbook and checking the GL extract structure. Large 36-month files can take a little while.",
+      startedAt: Date.now()
+    });
 
     try {
       const formData = new FormData();
@@ -53,23 +78,46 @@ export default function UploadGL() {
       if (validationResponse.data.status === "validation_failed" || !validationResponse.data.upload_id) {
         setFailureErrors(validationResponse.data.errors);
         setSteps({ ...initialSteps, validating: "error" });
+        setActiveActivity(null);
         setMessage(validationResponse.data.message || "Validation failed. Correct the file and upload it again.");
         return;
       }
 
       setSteps({ ...initialSteps, validating: "done", staging: "running" });
+      setActiveActivity({
+        step: "staging",
+        text: "Validation passed. Staging the GL rows so they can be compared with existing history.",
+        startedAt: Date.now()
+      });
       await apiClient.post(`/uploads/${validationResponse.data.upload_id}/stage`);
+      setActiveActivity({
+        step: "staging",
+        text: "Comparing the staged extract with existing GL history to identify new, amended, unchanged and missing rows.",
+        startedAt: Date.now()
+      });
       const comparisonResponse = await apiClient.post<ComparisonSummary>(`/uploads/${validationResponse.data.upload_id}/compare`);
       setComparison(comparisonResponse.data);
 
       setSteps({ ...initialSteps, validating: "done", staging: "done", ingesting: "running" });
+      setActiveActivity({
+        step: "ingesting",
+        text: "Ingesting only new and amended rows. Unchanged rows are left untouched.",
+        startedAt: Date.now()
+      });
       await apiClient.post(`/uploads/${validationResponse.data.upload_id}/ingest`);
+      setActiveActivity({
+        step: "ingesting",
+        text: "Running finance-control checks and updating the review queue.",
+        startedAt: Date.now()
+      });
       await apiClient.post(`/anomalies/run`, null, { params: { upload_id: validationResponse.data.upload_id } });
 
       setSteps({ validating: "done", staging: "done", ingesting: "done", success: "done" });
+      setActiveActivity(null);
       setMessage("Upload complete. New and amended rows have been ingested and the review queue has been updated.");
     } catch (error) {
       setSteps((current) => markRunningStepAsError(current));
+      setActiveActivity(null);
       setMessage(errorMessage(error));
     } finally {
       setIsBusy(false);
@@ -119,6 +167,7 @@ export default function UploadGL() {
                 setMessage("");
                 setFailureErrors([]);
                 setSteps(initialSteps);
+                setActiveActivity(null);
               }}
             />
           </label>
@@ -134,11 +183,30 @@ export default function UploadGL() {
           <div className="grid gap-2 md:grid-cols-4">
             {stepLabels.map((step) => (
               <div key={step.key} className={`rounded-2xl border px-3 py-3 ${stepClass(steps[step.key])}`}>
-                <p className="text-xs font-semibold uppercase tracking-wide">{step.label}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide">{step.label}</p>
+                  {steps[step.key] === "running" && <span className="upload-working-dot" aria-hidden="true" />}
+                </div>
                 <p className="mt-1 text-sm font-semibold">{stepText(steps[step.key])}</p>
+                {steps[step.key] === "running" && <p className="mt-1 text-xs font-medium">Elapsed {formatElapsed(elapsedSeconds)}</p>}
               </div>
             ))}
           </div>
+
+          {activeActivity && (
+            <div className="rounded-2xl border border-blue-200 bg-blue-50/80 px-4 py-3 text-blue-900" role="status" aria-live="polite">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wide">Working - {activeActivity.step}</p>
+                  <p className="mt-1 text-sm font-semibold">{activeActivity.text}</p>
+                </div>
+                <p className="text-sm font-semibold">Elapsed {formatElapsed(elapsedSeconds)}</p>
+              </div>
+              <div className="upload-progress-track mt-3" aria-hidden="true">
+                <span className="upload-progress-bar" />
+              </div>
+            </div>
+          )}
 
           {message && <StatusMessage tone={hasFailure ? "error" : hasSuccess ? "success" : "info"}>{message}</StatusMessage>}
 
@@ -225,6 +293,12 @@ function stepText(status: StepStatus) {
     return "Failure";
   }
   return "Waiting";
+}
+
+function formatElapsed(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  const remainingSeconds = seconds % 60;
+  return `${minutes}:${remainingSeconds.toString().padStart(2, "0")}`;
 }
 
 function Summary({ label, value }: { label: string; value: number }) {

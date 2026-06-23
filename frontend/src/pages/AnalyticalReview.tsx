@@ -2,7 +2,7 @@ import { Flag, RefreshCw, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { apiClient, errorMessage } from "../api/client";
-import type { AnalyticalAccount, AnalyticalPosting, AnalyticalSummary } from "../api/types";
+import type { AnalyticalAccount, AnalyticalPosting, AnalyticalSummary, LatestContext } from "../api/types";
 import StatusMessage from "../components/StatusMessage";
 import type { ReviewAction, ReviewOutcome } from "../types";
 import { formatCurrency, formatPercent } from "../utils/format";
@@ -84,7 +84,7 @@ const decisionOptions: DecisionOption[] = [
 
 export default function AnalyticalReview() {
   const [entity, setEntity] = useState("ENT01");
-  const [period, setPeriod] = useState("06/2026");
+  const [period, setPeriod] = useState("");
   const [glAccount, setGlAccount] = useState("7000");
   const [accounts, setAccounts] = useState<AnalyticalAccount[]>([]);
   const [summary, setSummary] = useState<AnalyticalSummary | null>(null);
@@ -132,8 +132,25 @@ export default function AnalyticalReview() {
   );
 
   useEffect(() => {
-    void loadAccounts(entity);
-    void loadReview();
+    async function initialiseReview() {
+      try {
+        const response = await apiClient.get<LatestContext>("/dashboard/latest-context");
+        const nextEntity = response.data.latest_entity_code ?? "ENT01";
+        const nextPeriod = response.data.latest_nominal_period ?? "";
+        setEntity(nextEntity);
+        setPeriod(nextPeriod);
+        await loadAccounts(nextEntity);
+        if (nextPeriod) {
+          await loadReview(nextEntity, nextPeriod, glAccount);
+        } else {
+          setMessage("Upload a GL extract before running analytical review.");
+        }
+      } catch (error) {
+        setMessage(errorMessage(error));
+      }
+    }
+
+    void initialiseReview();
   }, []);
 
   async function loadAccounts(entityFilter: string) {
@@ -145,15 +162,17 @@ export default function AnalyticalReview() {
       if (!response.data.some((account) => account.gl_account_code === glAccount) && response.data[0]) {
         setGlAccount(response.data[0].gl_account_code);
       }
+      return response.data;
     } catch (error) {
       setMessage(errorMessage(error));
+      return [];
     }
   }
 
-  async function loadReview() {
-    const requestedEntity = entity.trim().toUpperCase();
-    const requestedPeriod = period.trim();
-    const requestedGlAccount = glAccount.trim();
+  async function loadReview(entityOverride = entity, periodOverride = period, glAccountOverride = glAccount) {
+    const requestedEntity = entityOverride.trim().toUpperCase();
+    const requestedPeriod = periodOverride.trim();
+    const requestedGlAccount = glAccountOverride.trim();
 
     if (!requestedEntity || !requestedPeriod || !requestedGlAccount) {
       setMessage("Entity, nominal period and GL account are required.");
@@ -268,7 +287,7 @@ export default function AnalyticalReview() {
     <div className="flex h-[calc(100vh-3.25rem)] min-h-0 flex-col gap-2 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold text-ink">Analytical review - review postings to identify other anomalies</h2>
-        <button className="secondary-button" type="button" onClick={loadReview} disabled={isBusy}>
+        <button className="secondary-button" type="button" onClick={() => loadReview()} disabled={isBusy}>
           <RefreshCw size={18} aria-hidden="true" />
           Refresh
         </button>
@@ -298,7 +317,7 @@ export default function AnalyticalReview() {
               )}
             </select>
           </label>
-          <button className="primary-button h-8 justify-center px-3 py-1.5 text-xs" type="button" onClick={loadReview} disabled={isBusy}>
+          <button className="primary-button h-8 justify-center px-3 py-1.5 text-xs" type="button" onClick={() => loadReview()} disabled={isBusy}>
             <Search size={17} aria-hidden="true" />
             Load
           </button>

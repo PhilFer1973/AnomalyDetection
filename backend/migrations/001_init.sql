@@ -298,10 +298,15 @@ insert into anomaly_rule (
     ('Unusual amount', 'Value review', 'Flags unusual value for supplier, account and entity.', 'unusual_amount', 'Medium', 65, '{"z_score_threshold": 3, "minimum_amount": 1000}'::jsonb),
     ('Duplicate posting', 'Duplicate or reversal', 'Checks duplicate and near-duplicate invoices or postings.', 'duplicate_posting', 'High', 80, '{"near_duplicate_days": 14}'::jsonb),
     ('Vague description', 'Support quality', 'Flags vague narratives that do not explain the posting.', 'vague_description', 'Medium', 55, '{"keywords": ["misc", "journal", "adjustment"]}'::jsonb),
-    ('Period-end manual journal', 'Manual journal review', 'Flags manual journals posted close to period end.', 'period_end_manual_journal', 'Medium', 60, '{"period_end_days": 3}'::jsonb),
+    ('Manual journal to control account', 'Manual journal review', 'Flags manual journals posted directly to control accounts.', 'period_end_manual_journal', 'Medium', 75, '{"account_name_contains": "Control"}'::jsonb),
     ('Dormant account', 'Account governance', 'Flags postings to dormant or legacy accounts.', 'dormant_account', 'High', 75, '{"dormant_accounts": ["7999"]}'::jsonb),
     ('Capex-to-expense', 'Capitalisation review', 'Flags capital items posted to expense accounts.', 'capex_to_expense', 'High', 80, '{"capex_keywords": ["laptop", "server", "furniture"]}'::jsonb),
     ('Prepayment/accrual candidate', 'Cut-off review', 'Flags annual or future-period costs that may need prepayment or accrual review.', 'prepayment_accrual_candidate', 'Medium', 65, '{"keywords": ["annual", "upfront", "12 months"]}'::jsonb),
     ('Supplier/account relationship mismatch', 'Supplier relationship review', 'Flags suppliers posted to unusual GL accounts.', 'supplier_account_relationship', 'Medium', 70, '{"minimum_history_count": 5}'::jsonb),
-    ('Narrative/account mismatch', 'Coding quality', 'Flags narrative wording inconsistent with the GL account.', 'narrative_account_mismatch', 'Medium', 70, '{"keyword_account_map": {"train": "7000", "hotel": "7010", "laptop": "8200"}}'::jsonb)
+    ('Narrative/account mismatch', 'Coding quality', 'Flags narrative wording inconsistent with the GL account.', 'narrative_account_mismatch', 'Medium', 70, '{"keyword_account_map": {"train fare": "7000", "flight": "7000", "taxi": "7000", "laptop": "8200"}}'::jsonb)
 on conflict (rule_type) do nothing;
+
+update anomaly_rule
+set active = false
+where rule_type = 'supplier_account_relationship'
+    and created_by = 'system';

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
@@ -29,7 +30,7 @@ RULE_METADATA = {
     "unusual_amount": ("Unusual amount", "Value review"),
     "duplicate_posting": ("Duplicate posting", "Duplicate or reversal"),
     "vague_description": ("Vague description", "Support quality"),
-    "period_end_manual_journal": ("Period-end manual journal", "Manual journal review"),
+    "period_end_manual_journal": ("Manual journal to control account", "Manual journal review"),
     "dormant_account": ("Dormant account", "Account governance"),
     "capex_to_expense": ("Capex-to-expense", "Capitalisation review"),
     "prepayment_accrual_candidate": ("Prepayment/accrual candidate", "Cut-off review"),
@@ -77,7 +78,7 @@ class AnomalyEngine:
                 )
             )
 
-        if any(word in narrative for word in ["train", "flight", "taxi"]) and account_code != "7000":
+        if self._narrative_indicates_travel(narrative) and account_code != "7000":
             add(
                 "narrative_account_mismatch",
                 75,
@@ -150,22 +151,13 @@ class AnomalyEngine:
                 {"narrative": row.get("narrative")},
             )
 
-        if source_system == "Manual Journal" and posting_date is not None and self._is_period_end(posting_date):
+        if source_system == "Manual Journal" and "control" in account_name.lower():
             add(
                 "period_end_manual_journal",
-                60,
-                "Manual journal was posted close to period end. Review the business reason and supporting evidence.",
-                "Check support and approval for the period-end journal.",
-                {"journal_date": posting_date.isoformat()},
-            )
-
-        if source_system == "Manual Journal" and abs(signed_amount) >= 1000 and abs(signed_amount) % 1000 == 0:
-            add(
-                "period_end_manual_journal",
-                55,
-                "Manual journal is a round-number posting. Review whether the amount is supported.",
-                "Check calculation and supporting documentation.",
-                {"signed_amount": signed_amount},
+                75,
+                "Manual journal has been posted directly to a control account. Review whether this should have been posted through the relevant subledger or approved control-account process.",
+                "Check approval and whether the posting bypassed the normal control-account process.",
+                {"gl_account_code": account_code, "gl_account_name": account_name, "journal_date": posting_date.isoformat() if posting_date else None},
             )
 
         if account_code == "7999" or "dormant" in account_name.lower():
@@ -357,6 +349,12 @@ class AnomalyEngine:
 
     def _is_period_end(self, value: date) -> bool:
         return (value.replace(day=28) - value).days <= 3 or value.day >= 28
+
+    def _narrative_indicates_travel(self, narrative: str) -> bool:
+        travel_phrases = ["train fare", "train ticket", "rail fare", "rail ticket", "flight", "taxi", "airfare", "travel"]
+        if any(phrase in narrative for phrase in travel_phrases):
+            return True
+        return bool(re.search(r"\b(train|rail|flight|taxi)\b", narrative))
 
     def _date_from_value(self, value: Any) -> date | None:
         if value is None:

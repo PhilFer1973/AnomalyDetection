@@ -69,6 +69,7 @@ export type ReviewDetailItem = ReviewQueueItem & {
 } & Record<string, unknown>;
 
 export type DashboardSummary = {
+  latest_nominal_period: string | null;
   open_exceptions: number;
   confirmed_issues: number;
   items_found_manually: number;
@@ -80,6 +81,14 @@ export type DashboardTrends = {
   confirmed_issues_by_month: Array<{ nominal_period: string; confirmed_issues: number }>;
   rule_firing_trend: Array<{ rule_name: string; item_count: number }>;
   detection_quality_trend: Array<{ outcome: string; item_count: number }>;
+};
+
+export type LatestContext = {
+  latest_nominal_period: string | null;
+  latest_period_start_date: string | null;
+  latest_entity_code: string | null;
+  latest_upload_id: string | null;
+  latest_upload_file_name: string | null;
 };
 
 export type AnalyticalSummary = {

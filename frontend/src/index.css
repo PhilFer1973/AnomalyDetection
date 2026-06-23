@@ -281,6 +281,53 @@ textarea:focus {
   transform: translateY(-1px);
 }
 
+.upload-working-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 999px;
+  background: #3b6cff;
+  box-shadow: 0 0 0 0 rgba(59, 108, 255, 0.34);
+  animation: upload-pulse 1.35s ease-in-out infinite;
+}
+
+.upload-progress-track {
+  height: 0.45rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(191, 219, 254, 0.72);
+}
+
+.upload-progress-bar {
+  display: block;
+  width: 38%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #3b6cff, #37cde7, #7b5cff);
+  box-shadow: 0 0 18px rgba(59, 108, 255, 0.24);
+  animation: upload-scan 1.8s ease-in-out infinite;
+}
+
+@keyframes upload-pulse {
+  0%,
+  100% {
+    transform: scale(0.92);
+    box-shadow: 0 0 0 0 rgba(59, 108, 255, 0.28);
+  }
+  50% {
+    transform: scale(1.12);
+    box-shadow: 0 0 0 0.45rem rgba(59, 108, 255, 0);
+  }
+}
+
+@keyframes upload-scan {
+  0% {
+    transform: translateX(-105%);
+  }
+  100% {
+    transform: translateX(270%);
+  }
+}
+
 .metric-card {
   position: relative;
   min-height: 8.2rem;
@@ -485,7 +532,9 @@ tbody tr:hover {
 
 @media (prefers-reduced-motion: reduce) {
   .nav-link-active::before,
-  .metric-card::after {
+  .metric-card::after,
+  .upload-working-dot,
+  .upload-progress-bar {
     animation: none;
   }
 }

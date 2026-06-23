@@ -2,12 +2,24 @@ import { ChevronLeft, ChevronRight, RefreshCw, Save } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { apiClient, errorMessage } from "../api/client";
-import type { ReviewDetailItem, ReviewQueueItem, ReviewQueueResponse } from "../api/types";
-import StatusMessage from "../components/StatusMessage";
+import type { LatestContext, ReviewDetailItem, ReviewQueueItem, ReviewQueueResponse } from "../api/types";
 import type { ReviewAction, ReviewOutcome } from "../types";
 import { formatCurrency } from "../utils/format";
 
 const pageSize = 10;
+const categoryOptions = [
+  "VAT/client entertaining",
+  "Narrative/account mismatch",
+  "Manual journal to control account",
+  "Unusual amount",
+  "Tax disallowables",
+  "Vague description",
+  "Capex-to-expense",
+  "Prepayment/accrual candidate",
+  "Dormant account",
+  "Duplicate posting",
+  "P&L category mismatch"
+];
 
 type DecisionOption = {
   id: string;
@@ -77,10 +89,11 @@ export default function ReviewQueue() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [riskLevel, setRiskLevel] = useState("");
-  const [status, setStatus] = useState("");
   const [category, setCategory] = useState("");
   const [entity, setEntity] = useState("");
   const [period, setPeriod] = useState("");
+  const [latestPeriod, setLatestPeriod] = useState("");
+  const [contextReady, setContextReady] = useState(false);
   const [selectedId, setSelectedId] = useState("");
   const [selectedItem, setSelectedItem] = useState<ReviewDetailItem | null>(null);
   const [decisionId, setDecisionId] = useState("");
@@ -92,7 +105,7 @@ export default function ReviewQueue() {
   const [isSaving, setIsSaving] = useState(false);
 
   const loadQueue = useCallback(
-    async (showStatus = true) => {
+    async () => {
       setIsLoading(true);
       try {
         const response = await apiClient.get<ReviewQueueResponse>("/review-queue", {
@@ -100,7 +113,6 @@ export default function ReviewQueue() {
             limit: pageSize,
             offset: (page - 1) * pageSize,
             risk_level: riskLevel || undefined,
-            status: status || undefined,
             category: category || undefined,
             entity: entity || undefined,
             period: period || undefined
@@ -108,21 +120,38 @@ export default function ReviewQueue() {
         });
         setItems(response.data.items);
         setTotal(response.data.total);
-        if (showStatus) {
-          setMessage(response.data.total ? "" : "No review items match the current filters.");
-        }
+        setMessage("");
       } catch (error) {
         setMessage(errorMessage(error));
       } finally {
         setIsLoading(false);
       }
     },
-    [category, entity, page, period, riskLevel, status]
+    [category, entity, page, period, riskLevel]
   );
 
   useEffect(() => {
-    void loadQueue();
-  }, [loadQueue]);
+    async function loadLatestContext() {
+      try {
+        const response = await apiClient.get<LatestContext>("/dashboard/latest-context");
+        const nextPeriod = response.data.latest_nominal_period ?? "";
+        setLatestPeriod(nextPeriod);
+        setPeriod((current) => current || nextPeriod);
+      } catch (error) {
+        setMessage(errorMessage(error));
+      } finally {
+        setContextReady(true);
+      }
+    }
+
+    void loadLatestContext();
+  }, []);
+
+  useEffect(() => {
+    if (contextReady) {
+      void loadQueue();
+    }
+  }, [contextReady, loadQueue]);
 
   async function selectReviewItem(anomalyId: string) {
     setSelectedId(anomalyId);
@@ -143,7 +172,6 @@ export default function ReviewQueue() {
 
   async function saveDecision() {
     if (!selectedItem) {
-      setMessage("Select an exception before submitting a decision.");
       return;
     }
 
@@ -154,13 +182,11 @@ export default function ReviewQueue() {
     setFieldErrors(nextErrors);
 
     if (nextErrors.decision || nextErrors.reason) {
-      setMessage("Complete the highlighted fields before submitting.");
       return;
     }
 
     const selectedDecision = decisionOptions.find((option) => option.id === decisionId);
     if (!selectedDecision) {
-      setMessage("Select a valid decision before submitting.");
       setFieldErrors({ decision: true });
       return;
     }
@@ -179,8 +205,8 @@ export default function ReviewQueue() {
       setSelectedId("");
       setSelectedItem(null);
       setFieldErrors({});
-      await loadQueue(false);
-      setMessage("Decision saved. Queue refreshed and the review reason has been used as a learning signal.");
+      await loadQueue();
+      setMessage("");
     } catch (error) {
       setMessage(errorMessage(error));
     } finally {
@@ -198,7 +224,6 @@ export default function ReviewQueue() {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const firstShown = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const lastShown = Math.min(page * pageSize, total);
-  const messageTone = message.includes("saved") ? "success" : message.includes("Complete") || message.includes("Select") ? "warning" : "info";
 
   return (
     <div className="flex h-[calc(100vh-3.25rem)] min-h-0 flex-col gap-3 overflow-hidden">
@@ -211,7 +236,7 @@ export default function ReviewQueue() {
       </div>
 
       <section className="panel">
-        <div className="panel-body grid gap-2 py-2 md:grid-cols-3 xl:grid-cols-6">
+        <div className="panel-body grid gap-2 py-2 md:grid-cols-2 xl:grid-cols-[0.8fr_0.9fr_0.9fr_1.6fr]">
           <label className="space-y-1 text-sm font-medium text-slate-700">
             Risk
             <select
@@ -229,21 +254,6 @@ export default function ReviewQueue() {
             </select>
           </label>
           <label className="space-y-1 text-sm font-medium text-slate-700">
-            Status
-            <select
-              className="h-9 w-full rounded border px-3 text-sm"
-              value={status}
-              onChange={(event) => {
-                setStatus(event.target.value);
-                resetToFirstPage();
-              }}
-            >
-              <option value="">Open and pending</option>
-              <option>Open</option>
-              <option>Pending</option>
-            </select>
-          </label>
-          <label className="space-y-1 text-sm font-medium text-slate-700">
             Entity
             <input
               className="h-9 w-full rounded border px-3 text-sm"
@@ -252,7 +262,7 @@ export default function ReviewQueue() {
                 setEntity(event.target.value.trim().toUpperCase());
                 resetToFirstPage();
               }}
-              placeholder="ENT01"
+              placeholder="All entities"
             />
           </label>
           <label className="space-y-1 text-sm font-medium text-slate-700">
@@ -264,25 +274,31 @@ export default function ReviewQueue() {
                 setPeriod(event.target.value.trim());
                 resetToFirstPage();
               }}
-              placeholder="06/2026"
+              placeholder={latestPeriod ? `Latest ${latestPeriod}` : "MM/YYYY"}
             />
           </label>
-          <label className="space-y-1 text-sm font-medium text-slate-700 md:col-span-2">
-            Category
-            <input
+          <label className="space-y-1 text-sm font-medium text-slate-700">
+            Issue type
+            <select
               className="h-9 w-full rounded border px-3 text-sm"
               value={category}
               onChange={(event) => {
                 setCategory(event.target.value);
                 resetToFirstPage();
               }}
-              placeholder="VAT/client entertaining"
-            />
+            >
+              <option value="">All issue types</option>
+              {categoryOptions.map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </select>
           </label>
         </div>
       </section>
 
-      {message && <StatusMessage tone={messageTone}>{message}</StatusMessage>}
+      {message && <p className="-mt-1 text-xs font-semibold text-rose-700">{message}</p>}
 
       <section className="grid min-h-0 flex-1 gap-3 xl:grid-cols-[minmax(0,1.58fr)_minmax(21rem,0.58fr)]">
         <div className="panel flex min-h-0 flex-col overflow-hidden">
@@ -431,6 +447,7 @@ export default function ReviewQueue() {
                     </option>
                   ))}
                 </select>
+                {fieldErrors.decision && <span className="text-xs font-semibold text-rose-700">Decision required.</span>}
               </label>
 
               <label className="block space-y-1 text-sm font-semibold text-slate-700">
@@ -444,6 +461,7 @@ export default function ReviewQueue() {
                   }}
                   placeholder="Record why you chose this decision. This reason is kept in the audit trail and used by the learning loop to improve future prioritisation."
                 />
+                {fieldErrors.reason && <span className="text-xs font-semibold text-rose-700">Reason required.</span>}
               </label>
 
               <button className="primary-button w-full justify-center" type="button" onClick={saveDecision} disabled={isSaving || isDetailLoading}>
