@@ -64,9 +64,10 @@ export default function UploadGL() {
 
       setSteps({ ...initialSteps, validating: "done", staging: "done", ingesting: "running" });
       await apiClient.post(`/uploads/${validationResponse.data.upload_id}/ingest`);
+      await apiClient.post(`/anomalies/run`, null, { params: { upload_id: validationResponse.data.upload_id } });
 
       setSteps({ validating: "done", staging: "done", ingesting: "done", success: "done" });
-      setMessage("Upload complete. New and amended rows have been ingested.");
+      setMessage("Upload complete. New and amended rows have been ingested and the review queue has been updated.");
     } catch (error) {
       setSteps((current) => markRunningStepAsError(current));
       setMessage(errorMessage(error));
